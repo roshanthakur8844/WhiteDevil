@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Devil Mode Runner</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: black;
+      overflow: hidden;
+      height: 100%;
+      width: 100%;
+      touch-action: none;
+    }
+    canvas { display: block; }
+    #score {
+      position: absolute;
+      top: 10px; left: 10px;
+      font-family: monospace;
+      font-size: 24px;
+      color: white;
+      z-index: 2;
+    }
+    #gameOverScreen {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      flex-direction: column;
+      background: rgba(0,0,0,0.85);
+      color: white;
+      font-size: 28px;
+      font-family: monospace;
+      visibility: hidden;
+      z-index: 3;
+    }
+    button {
+      margin-top: 20px;
+      padding: 10px 20px;
+      font-size: 20px;
+      background: #222;
+      border: 2px solid white;
+      color: white;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="score">Score: 0</div>
+  <div id="gameOverScreen">
+    <div id="finalScore">Game Over</div>
+    <button id="restartBtn">Restart</button>
+  </div>
+  <canvas id="game"></canvas>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const gameOverScreen = document.getElementById("gameOverScreen");
+    const finalScoreEl = document.getElementById("finalScore");
+    const restartBtn = document.getElementById("restartBtn");
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    resize();
+    window.addEventListener("resize", resize);
+
+    // --- Audio (small reliable files) ---
+    const flapSound = new Audio("https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg");
+    const coinSound = new Audio("https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg");
+    const crashSound = new Audio("https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg");
+    const devilSound = new Audio("https://actions.google.com/sounds/v1/alarms/beep_short.ogg");
+    const bgMusic = new Audio("https://actions.google.com/sounds/v1/ambiences/wind_whistling.ogg");
+    bgMusic.loop = true;
+    bgMusic.volume = 0.3;
+
+    // --- Player ---
+    const player = { x: 100, y: 200, size: 30, velocityY: 0 };
+    const gravity = 0.5, thrust = -8;
+
+    // --- Game state ---
+    let obstacles = [], coins = [], particles = [];
+    let score = 0, speed = 3, running = true, spawnTimer = 0;
+    let devilMode = false, shakeTime = 0;
+
+    // --- Controls ---
+    function flap() {
+      if (!running) return;
+      player.velocityY = thrust;
+      flapSound.currentTime = 0; flapSound.play();
+      particles.push({ x: player.x, y: player.y + player.size/2, life: 20 });
+    }
+    document.addEventListener("keydown", e => { if (e.code === "Space") flap(); });
+    canvas.addEventListener("touchstart", e => { e.preventDefault(); flap(); });
+
+    // --- Spawning ---
+    function spawnObstacle() {
+      const gapHeight = devilMode ? 90 : 150;
+      const minHeight = 40;
+      const topHeight = Math.floor(Math.random() * (canvas.height - gapHeight - minHeight*2)) + minHeight;
+      const bottomY = topHeight + gapHeight;
+
+      // Normal pipes
+      obstacles.push({ x: canvas.width, y: 0, width: 50, height: topHeight, type: "pipe", move: devilMode });
+      obstacles.push({ x: canvas.width, y: bottomY, width: 50, height: canvas.height - bottomY, type: "pipe", move: devilMode });
+
+      // Add coins or fake coins
+      if (Math.random() < 0.3) {
+        coins.push({ x: canvas.width + 100, y: topHeight + gapHeight/2, size: 20, fake: Math.random() < (devilMode ? 0.3 : 0.1) });
+      }
+    }
+
+    // --- Update ---
+    function update() {
+      if (!running) return;
+
+      player.velocityY += gravity;
+      player.y += player.velocityY;
+
+      if (player.y + player.size > canvas.height || player.y < 0) gameOver();
+
+      // Obstacles
+      obstacles.forEach(o => {
+        o.x -= speed;
+        if (o.move && Math.random() < 0.01) {
+          o.y += (Math.random() < 0.5 ? -30 : 30); // sudden devil jerk
+        }
+      });
+      obstacles = obstacles.filter(o => o.x + o.width > 0);
+
+      // Coins
+      coins.forEach(c => c.x -= speed);
+      coins = coins.filter(c => c.x + c.size > 0);
+
+      // Particles
+      particles.forEach(p => { p.x -= 2; p.life--; });
+      particles = particles.filter(p => p.life > 0);
+
+      // Collision
+      for (let o of obstacles) {
+        if (player.x < o.x + o.width &&
+            player.x + player.size > o.x &&
+            player.y < o.y + o.height &&
+            player.y + player.size > o.y) {
+          crashSound.currentTime = 0; crashSound.play();
+          gameOver();
+        }
+      }
+
+      // Coins collect
+      coins = coins.filter(c => {
+        if (player.x < c.x + c.size &&
+            player.x + player.size > c.x &&
+            player.y < c.y + c.size &&
+            player.y + player.size > c.y) {
+          if (c.fake) {
+            crashSound.play();
+            gameOver();
+          } else {
+            score += 10;
+            coinSound.currentTime = 0; coinSound.play();
+          }
+          return false;
+        }
+        return true;
+      });
+
+      // Spawning
+      spawnTimer++;
+      if (spawnTimer > (devilMode ? 70 : 120)) {
+        spawnObstacle();
+        spawnTimer = 0;
+      }
+
+      // Score + difficulty
+      score += 0.05;
+      speed += 0.0007;
+      if (!devilMode && score > 150) {
+        devilMode = true;
+        devilSound.play();
+        shakeTime = 20;
+        bgMusic.play();
+        document.body.style.background = "darkred";
+      }
+      scoreEl.textContent = "Score: " + Math.floor(score);
+    }
+
+    // --- Drawing ---
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (shakeTime > 0) {
+        ctx.save();
+        ctx.translate(Math.random()*10-5, Math.random()*10-5);
+        shakeTime--;
+      }
+
+      // Player
+      ctx.fillStyle = devilMode ? "orange" : "cyan";
+      ctx.fillRect(player.x, player.y, player.size, player.size);
+
+      // Obstacles
+      ctx.fillStyle = "red";
+      obstacles.forEach(o => ctx.fillRect(o.x, o.y, o.width, o.height));
+
+      // Coins
+      coins.forEach(c => {
+        ctx.fillStyle = c.fake ? "purple" : "yellow";
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, c.size/2, 0, Math.PI*2);
+        ctx.fill();
+      });
+
+      // Particles
+      ctx.fillStyle = "white";
+      particles.forEach(p => ctx.fillRect(p.x, p.y, 3, 3));
+
+      if (shakeTime > 0) ctx.restore();
+    }
+
+    // --- Game Over ---
+    function gameOver() {
+      running = false;
+      bgMusic.pause();
+      finalScoreEl.textContent = "Game Over\nScore: " + Math.floor(score);
+      gameOverScreen.style.visibility = "visible";
+    }
+
+    restartBtn.addEventListener("click", () => {
+      obstacles = []; coins = []; particles = [];
+      score = 0; speed = 3; devilMode = false;
+      player.y = 200; player.velocityY = 0;
+      running = true;
+      document.body.style.background = "black";
+      gameOverScreen.style.visibility = "hidden";
+    });
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
